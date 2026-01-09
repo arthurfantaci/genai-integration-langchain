@@ -1,0 +1,239 @@
+[project]
+name = "genai-integration-langchain"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "annotated-types==0.7.0",
+    "anyio==4.9.0",
+    "certifi==2025.4.26",
+    "charset-normalizer==3.4.2",
+    "colorama==0.4.6",
+    "distro==1.9.0",
+    "fsspec==2024.12.0",
+    "greenlet==3.2.3",
+    "h11==0.16.0",
+    "httpcore==1.0.9",
+    "httpx==0.28.1",
+    "idna==3.10",
+    "jiter==0.10.0",
+    "json-repair==0.39.1",
+    "jsonpatch==1.33",
+    "jsonpointer==3.0.0",
+    "langchain==0.3.25",
+    "langchain-core==0.3.65",
+    "langchain-neo4j==0.4.0",
+    "langchain-openai==0.3.22",
+    "langchain-text-splitters==0.3.8",
+    "langgraph==0.4.8",
+    "langgraph-checkpoint==2.0.26",
+    "langgraph-prebuilt==0.2.2",
+    "langgraph-sdk==0.1.70",
+    "langsmith==0.3.45",
+    "neo4j==5.28.1",
+    "neo4j-graphrag==1.7.0",
+    "numpy==2.3.0",
+    "openai==1.86.0",
+    "orjson==3.10.18",
+    "ormsgpack==1.10.0",
+    "packaging==24.2",
+    "pip==25.1.1",
+    "pydantic==2.11.5",
+    "pydantic-core==2.33.2",
+    "pypdf==5.6.0",
+    "python-dotenv==1.1.0",
+    "pytz==2025.2",
+    "pyyaml==6.0.2",
+    "regex==2024.11.6",
+    "requests==2.32.4",
+    "requests-toolbelt==1.0.0",
+    "sniffio==1.3.1",
+    "sqlalchemy==2.0.41",
+    "tenacity==9.1.2",
+    "tiktoken==0.9.0",
+    "tqdm==4.67.1",
+    "types-pyyaml==6.0.12.20250516",
+    "typing-extensions==4.14.0",
+    "typing-inspection==0.4.1",
+    "urllib3==2.4.0",
+    "xxhash==3.5.0",
+    "zstandard==0.23.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.14.10",
+    "ty>=0.0.8",
+]
+
+# =============================================================================
+# RUFF CONFIGURATION
+# =============================================================================
+# Ruff is an extremely fast Python linter and formatter, written in Rust.
+# Docs: https://docs.astral.sh/ruff/
+
+[tool.ruff]
+# Target Python version (matches requires-python)
+target-version = "py313"
+
+# Line length - 88 is Black's default and widely adopted
+line-length = 88
+
+# Exclude directories from linting
+exclude = [
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".git",
+    "genai-integration-langchain/solutions",  # Reference implementations
+]
+
+[tool.ruff.lint]
+# Enable a comprehensive set of rules for strict linting
+select = [
+    # Core Python
+    "E",      # pycodestyle errors
+    "W",      # pycodestyle warnings
+    "F",      # pyflakes (undefined names, unused imports, etc.)
+
+    # Code quality
+    "B",      # flake8-bugbear (common bugs and design problems)
+    "C4",     # flake8-comprehensions (better list/dict/set comprehensions)
+    "UP",     # pyupgrade (modern Python syntax)
+    "SIM",    # flake8-simplify (simplify code)
+    "RUF",    # ruff-specific rules
+
+    # Imports
+    "I",      # isort (import sorting)
+
+    # Documentation
+    "D",      # pydocstyle (docstring conventions)
+
+    # Security
+    "S",      # flake8-bandit (security issues)
+
+    # Type annotations
+    "ANN",    # flake8-annotations (type hint coverage)
+    "TCH",    # flake8-type-checking (TYPE_CHECKING block optimization)
+
+    # Naming
+    "N",      # pep8-naming (naming conventions)
+
+    # Error handling
+    "TRY",    # tryceratops (exception handling anti-patterns)
+    "EM",     # flake8-errmsg (exception message formatting)
+
+    # Code structure
+    "PIE",    # flake8-pie (misc. lints)
+    "PT",     # flake8-pytest-style (pytest best practices)
+    "RET",    # flake8-return (return statement issues)
+    "ARG",    # flake8-unused-arguments
+    "PL",     # pylint (subset of pylint rules)
+]
+
+# Rules to ignore (with explanations)
+ignore = [
+    # Allow TODO comments without issue links (practical for learning projects)
+    "TD002",   # Missing author in TODO
+    "TD003",   # Missing issue link in TODO
+
+    # Sometimes we need broad exception handling
+    "TRY003",  # Avoid specifying long messages outside exception class
+    "EM101",   # Exception must not use string literal
+
+    # These conflict with formatter or are too strict
+    "D203",    # one-blank-line-before-class (conflicts with D211)
+    "D213",    # multi-line-summary-second-line (conflicts with D212)
+
+    # Allow assert in tests
+    "S101",    # Use of assert detected
+]
+
+# Per-file rule ignores
+[tool.ruff.lint.per-file-ignores]
+# Test files don't need docstrings or full type annotations
+"**/test_*.py" = ["D100", "D103", "D104", "ANN"]
+"conftest.py" = ["D100", "D103", "ANN"]
+
+# Main entry point can be simpler
+"main.py" = ["D103"]
+
+# test_environment.py uses unittest intentionally (not pytest)
+# Allow unittest-style assertions and deferred imports for optional dependencies
+"**/test_environment.py" = ["PT009", "PLC0415"]
+
+[tool.ruff.lint.pydocstyle]
+# Use Google-style docstrings
+# Example:
+#   def function(arg1: str, arg2: int) -> bool:
+#       """Summary line.
+#
+#       Longer description if needed.
+#
+#       Args:
+#           arg1: Description of arg1.
+#           arg2: Description of arg2.
+#
+#       Returns:
+#           Description of return value.
+#
+#       Raises:
+#           ValueError: If something is wrong.
+#       """
+convention = "google"
+
+[tool.ruff.lint.isort]
+# Group imports: stdlib, third-party, first-party, local
+known-first-party = ["genai_integration_langchain"]
+
+# Force single line imports for clarity
+force-single-line = false
+
+# Sort by import name, not alias
+force-sort-within-sections = true
+
+[tool.ruff.format]
+# Use double quotes for strings (Black default)
+quote-style = "double"
+
+# Use spaces for indentation
+indent-style = "space"
+
+# Respect magic trailing commas (affects formatting of multi-line structures)
+skip-magic-trailing-comma = false
+
+# Auto-detect line endings
+line-ending = "auto"
+
+# Format docstrings
+docstring-code-format = true
+
+# =============================================================================
+# TY CONFIGURATION
+# =============================================================================
+# ty is a fast Python type checker from the Astral team (makers of ruff/uv).
+# Note: ty is very new (v0.0.x) - configuration options are evolving.
+# Detailed config goes in ty.toml; pyproject.toml supports limited settings.
+# Docs: https://github.com/astral-sh/ty
+
+[tool.ty.environment]
+# Python version to target (overrides auto-detection from requires-python)
+python-version = "3.13"
+
+[tool.ty.rules]
+# Rule severity configuration
+# ty rules use kebab-case names like "invalid-argument-type"
+# Severity levels: "error" (default for most), "warn", or "ignore"
+#
+# Common rules (all enabled by default):
+#   - invalid-argument-type: Wrong type passed to function
+#   - unresolved-import: Cannot find imported module
+#   - unresolved-attribute: Attribute doesn't exist on type
+#   - invalid-assignment: Assigning wrong type to variable
+#   - invalid-return-type: Return value doesn't match annotation
+#
+# Example customizations:
+# invalid-argument-type = "warn"  # Downgrade to warning
+# unresolved-import = "ignore"    # Disable (not recommended)
