@@ -1,122 +1,118 @@
-"""Cypher QA chain exercise for natural language to Cypher query generation.
+"""Cypher QA chain for natural language to Cypher query generation.
 
-This module demonstrates how to create a question-answering chain that
-converts natural language questions into Cypher queries for Neo4j.
+This module demonstrates using GraphCypherQAChain directly (without LangGraph)
+to convert natural language questions into Cypher queries. This is a simpler
+approach compared to the full LangGraph workflow in cypher_retriever.py.
+
+Example:
+    Run the module directly::
+
+        $ python -m cypher_qa
+
+    Or use programmatically::
+
+        from cypher_qa import create_cypher_chain, run_cypher_query
+
+        answer = run_cypher_query("How many movies are in the Sci-Fi genre?")
 """
 
-import os
+from __future__ import annotations
 
-from dotenv import load_dotenv
-from langchain.chat_models import init_chat_model
-from langchain_core.prompts.prompt import PromptTemplate
-from langchain_neo4j import GraphCypherQAChain, Neo4jGraph
+from typing import Any
 
-# Cypher template with examples
-cypher_template = """Task: Generate Cypher statement to query a graph database.
-Instructions:
-Use only the provided relationship types and properties in the schema.
-Do not use any other relationship types or properties that are not provided.
-For movie titles that begin with "The", move "the" to the end,
-for example "The 39 Steps" becomes "39 Steps, The".
-
-Schema:
-{schema}
-Examples:
-1. Question: Get user ratings?
-   Cypher: MATCH (u:User)-[r:RATED]->(m:Movie) WHERE u.name = "User name"
-   RETURN r.rating AS userRating
-2. Question: Get average rating for a movie?
-   Cypher: MATCH (m:Movie)<-[r:RATED]-(u:User) WHERE m.title = 'Movie Title'
-   RETURN avg(r.rating) AS userRating
-3. Question: Get movies for a genre?
-   Cypher: MATCH (m:Movie)-[:IN_GENRE]->(g:Genre)
-   WHERE g.name = 'Genre Name'
-   RETURN m.title AS movieTitle
-4. Question: Get highest rated movie in a Genre?
-   Cypher: MATCH (u:User)-[r:RATED]->(m:Movie)-[:IN_GENRE]->(g:Genre)
-   WHERE g.name = 'Horror'
-   RETURN m.title AS movieTitle, max(r.rating) AS highestRating
-   ORDER BY highestRating DESC
-   LIMIT 1
-
-Note: Do not include any explanations or apologies in your responses.
-Do not respond to any questions that might ask anything else than
-for you to construct a Cypher statement.
-Do not include any text except the generated Cypher statement.
-
-The question is:
-{question}"""
-
-cypher_prompt = PromptTemplate(
-    input_variables=["schema", "question"], template=cypher_template
+from langchain_core.prompts import PromptTemplate
+from langchain_neo4j import GraphCypherQAChain
+from rag_base import (
+    AppConfig,
+    RAGError,
+    configure_logging,
+    create_graph,
+    create_model,
+    get_config,
 )
+from rag_retrievers import DEFAULT_CYPHER_TEMPLATE
+
+__all__ = [
+    "DEFAULT_CYPHER_TEMPLATE",
+    "AppConfig",
+    "create_cypher_chain",
+    "run_cypher_query",
+]
 
 
-def get_required_env(name: str) -> str:
-    """Get a required environment variable, raising if not set.
+def create_cypher_chain(
+    config: AppConfig,
+    cypher_template: str | None = None,
+    verbose: bool = True,
+) -> GraphCypherQAChain:
+    """Create a GraphCypherQAChain for natural language to Cypher.
 
     Args:
-        name: The name of the environment variable.
+        config: Application configuration.
+        cypher_template: Custom Cypher generation prompt template.
+        verbose: Whether to print intermediate steps.
 
     Returns:
-        The value of the environment variable.
-
-    Raises:
-        ValueError: If the environment variable is not set.
+        Configured GraphCypherQAChain instance.
     """
-    value = os.getenv(name)
-    if value is None:
-        msg = f"Required environment variable {name} is not set"
-        raise ValueError(msg)
-    return value
+    graph = create_graph(config)
+    model = create_model(config)
 
-
-def get_graph() -> Neo4jGraph:
-    """Create and return a Neo4j graph connection.
-
-    Returns:
-        A configured Neo4jGraph instance connected to the database.
-    """
-    load_dotenv()
-    return Neo4jGraph(
-        url=get_required_env("NEO4J_URI"),
-        username=get_required_env("NEO4J_USERNAME"),
-        password=get_required_env("NEO4J_PASSWORD"),
-        database=get_required_env("NEO4J_DATABASE"),
+    cypher_prompt = PromptTemplate(
+        input_variables=["schema", "question"],
+        template=cypher_template or DEFAULT_CYPHER_TEMPLATE,
     )
+
+    return GraphCypherQAChain.from_llm(
+        graph=graph,
+        llm=model,
+        cypher_llm=model,
+        cypher_prompt=cypher_prompt,
+        allow_dangerous_requests=True,
+        verbose=verbose,
+    )
+
+
+def run_cypher_query(
+    question: str,
+    config: AppConfig | None = None,
+    verbose: bool = True,
+) -> dict[str, Any]:
+    """Run a question through the Cypher QA chain.
+
+    Args:
+        question: The question to ask.
+        config: Optional configuration. Defaults to environment.
+        verbose: Whether to print intermediate steps.
+
+    Returns:
+        Dictionary with 'query' and 'result' keys.
+    """
+    effective_config = config if config is not None else get_config()
+    chain = create_cypher_chain(effective_config, verbose=verbose)
+    return chain.invoke({"query": question})
 
 
 def main() -> None:
-    """Run the Cypher QA chain demonstration."""
-    load_dotenv()
+    """Run the Cypher QA demonstration."""
+    config = get_config()
+    configure_logging(config)
 
-    # Initialize the LLM
-    model = init_chat_model("gpt-4o", model_provider="openai", temperature=0.0)
+    try:
+        question = "How many movies are in the Sci-Fi genre?"
+        chain = create_cypher_chain(config, verbose=True)
+        response = chain.invoke({"query": question})
 
-    # Initialize the Cypher LLM
-    cypher_model = init_chat_model("gpt-4o", model_provider="openai", temperature=0.0)
+        print("\n" + "=" * 60)
+        print("QUESTION:", question)
+        print("=" * 60)
+        print("RESULT:", response["result"])
+        print("=" * 60 + "\n")
 
-    # Connect to Neo4j
-    graph = get_graph()
-
-    # Create the Cypher QA chain
-    cypher_qa = GraphCypherQAChain.from_llm(
-        graph=graph,
-        llm=model,
-        cypher_llm=cypher_model,
-        cypher_prompt=cypher_prompt,
-        allow_dangerous_requests=True,
-        verbose=True,
-    )
-
-    # Invoke the chain
-    question = "How many movies are in the Sci-Fi genre?"
-    response = cypher_qa.invoke({"query": question})
-    print(response["result"])
-
-    # Placeholder to use variables (remove when implementing)
-    _ = model
-    _ = graph
+    except RAGError:
+        raise SystemExit(1) from None
+    except KeyboardInterrupt:
+        raise SystemExit(0) from None
 
 
 if __name__ == "__main__":

@@ -1,48 +1,69 @@
-"""Simple LangGraph agent exercise demonstrating basic RAG workflow.
+"""Simple LangGraph agent demonstrating basic RAG workflow.
 
 This module shows how to build a simple retrieval-augmented generation (RAG)
 application using LangGraph's StateGraph for workflow orchestration.
 
-Type Annotation Style:
-    This module uses explicit type annotations on all local variables for
-    documentation purposes, even where type inference would suffice. This
-    approach improves code readability and serves as inline documentation
-    for developers unfamiliar with the LangChain/LangGraph type system.
+Unlike other modules that connect to Neo4j, this uses mock data to teach
+LangGraph workflow basics without requiring a database connection.
+
+Example:
+    Run the module directly::
+
+        $ python -m simple_agent
+
+    Or use programmatically::
+
+        from simple_agent import create_app
+
+        app = create_app()
+        result = app.invoke({"question": "What's the weather?"})
 """
 
-from typing import TYPE_CHECKING, Any
+from __future__ import annotations
 
-from dotenv import load_dotenv
-from langchain.chat_models import init_chat_model
-from langchain_core.language_models.chat_models import BaseChatModel
+from typing import TYPE_CHECKING
+
 from langchain_core.prompts import PromptTemplate
 from langgraph.graph import START, StateGraph
+from rag_base import (
+    PROMPT_TEMPLATE,
+    AppConfig,
+    GenerationError,
+    RAGError,
+    configure_logging,
+    create_model,
+    get_config,
+)
 from typing_extensions import TypedDict
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from langchain_core.language_models.chat_models import BaseChatModel
     from langchain_core.messages import BaseMessage
     from langchain_core.prompt_values import PromptValue
     from langgraph.graph.state import CompiledStateGraph
 
-# Prompt template for question answering
-PROMPT_TEMPLATE = """\
-Use the following pieces of context to answer the question at the end.
-If you don't know the answer, just say that you don't know.
-Don't try to make up an answer.
 
-{context}
+__all__ = [
+    "AppConfig",
+    "State",
+    "create_app",
+    "main",
+]
 
-Question: {question}
 
-Answer:"""
+# =============================================================================
+# STATE DEFINITION
+# =============================================================================
 
 
 class State(TypedDict):
-    """Application state for the RAG workflow.
+    """Application state for the simple RAG workflow.
 
     Attributes:
         question: The user's input question.
-        context: Retrieved context information as a list of dictionaries.
+        context: Retrieved context (mock data in this example).
         answer: The generated answer from the LLM.
     """
 
@@ -51,72 +72,120 @@ class State(TypedDict):
     answer: str
 
 
-def create_model() -> BaseChatModel:
-    """Initialize and return the language model.
+# =============================================================================
+# MOCK DATA
+# =============================================================================
 
-    Returns:
-        A configured chat model instance.
-    """
-    load_dotenv()
-    return init_chat_model("gpt-4o", model_provider="openai")
+MOCK_WEATHER_DATA: list[dict[str, str]] = [
+    {"location": "London", "weather": "Cloudy, sunny skies later"},
+    {"location": "San Francisco", "weather": "Sunny skies, raining overnight."},
+]
+
+
+# =============================================================================
+# WORKFLOW FUNCTIONS
+# =============================================================================
 
 
 def retrieve(_state: State) -> dict[str, list[dict[str, str]]]:
-    """Retrieve context for the given question.
+    """Retrieve mock context data.
+
+    In a real application, this would query a database or API.
+    Here we return mock weather data for educational purposes.
 
     Args:
         _state: Current application state (unused in this stub).
 
     Returns:
-        Dictionary with context key containing mock weather data.
+        Dictionary with 'context' key containing mock data.
     """
-    context: list[dict[str, str]] = [
-        {"location": "London", "weather": "Cloudy, sunny skies later"},
-        {"location": "San Francisco", "weather": "Sunny skies, raining overnight."},
-    ]
-    return {"context": context}
+    return {"context": MOCK_WEATHER_DATA}
 
 
-def generate(
-    state: State, model: BaseChatModel, prompt: PromptTemplate
-) -> dict[str, str]:
-    """Generate an answer based on the question and context.
+def create_generate(
+    model: BaseChatModel,
+    prompt: PromptTemplate,
+) -> Callable[[State], dict[str, str]]:
+    """Create a generate function with model and prompt bound.
 
     Args:
-        state: Current application state with question and context.
-        model: The language model to use for generation.
-        prompt: The prompt template for formatting the query.
+        model: The language model to use.
+        prompt: The prompt template.
 
     Returns:
-        Dictionary with the generated answer.
+        A generate function for the workflow.
     """
-    messages: PromptValue = prompt.invoke(
-        {"question": state["question"], "context": state["context"]}
-    )
-    response: BaseMessage = model.invoke(messages)
-    return {"answer": str(response.content)}
+
+    def generate(state: State) -> dict[str, str]:
+        """Generate an answer based on the question and context.
+
+        Args:
+            state: Current application state.
+
+        Returns:
+            Dictionary with 'answer' key.
+
+        Raises:
+            GenerationError: If LLM invocation fails.
+        """
+        try:
+            messages: PromptValue = prompt.invoke(
+                {"question": state["question"], "context": state["context"]}
+            )
+            response: BaseMessage = model.invoke(messages)
+            answer: str = str(response.content)
+        except Exception as e:
+            msg = f"Answer generation failed: {e}"
+            raise GenerationError(msg) from e
+        else:
+            return {"answer": answer}
+
+    return generate
+
+
+def create_app(config: AppConfig | None = None) -> CompiledStateGraph:
+    """Create and compile the simple agent application.
+
+    Args:
+        config: Optional configuration. Defaults to environment.
+
+    Returns:
+        A compiled LangGraph application.
+    """
+    effective_config = config if config is not None else get_config()
+    model = create_model(effective_config)
+    prompt = PromptTemplate.from_template(PROMPT_TEMPLATE)
+
+    generate = create_generate(model, prompt)
+
+    workflow: StateGraph = StateGraph(State).add_sequence([retrieve, generate])
+    workflow.add_edge(START, "retrieve")
+
+    return workflow.compile()
 
 
 def main() -> None:
     """Run the simple agent demonstration."""
-    model: BaseChatModel = create_model()
-    prompt: PromptTemplate = PromptTemplate.from_template(PROMPT_TEMPLATE)
+    config = get_config()
+    configure_logging(config)
 
-    # Create generate function with model and prompt bound
-    def generate_with_deps(state: State) -> dict[str, str]:
-        return generate(state, model, prompt)
+    try:
+        question = "What's the weather in London?"
+        app = create_app(config)
+        response = app.invoke({"question": question})
 
-    # Define application steps
-    workflow: StateGraph = StateGraph(State).add_sequence(
-        [retrieve, generate_with_deps]
-    )
-    workflow.add_edge(START, "retrieve")
-    app: CompiledStateGraph = workflow.compile()
+        print("\n" + "=" * 60)
+        print("QUESTION:", question)
+        print("=" * 60)
+        print("CONTEXT:", response["context"])
+        print("=" * 60)
+        print("ANSWER:", response["answer"])
+        print("=" * 60 + "\n")
 
-    # Run the application
-    question: str = "What is the weather in San Francisco?"
-    response: dict[str, Any] = app.invoke({"question": question})
-    print("Answer:", response["answer"])
+    except RAGError:
+        raise SystemExit(1) from None
+    except KeyboardInterrupt:
+        raise SystemExit(0) from None
 
 
 if __name__ == "__main__":

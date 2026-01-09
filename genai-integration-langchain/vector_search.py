@@ -1,77 +1,108 @@
 """Vector search exercise for semantic similarity search in Neo4j.
 
-This module demonstrates how to set up and use Neo4j's vector indexes
-for semantic similarity search on movie plot embeddings.
+This module demonstrates how to use Neo4j's vector indexes for semantic
+similarity search on movie plot embeddings, without the full RAG workflow.
+
+Example:
+    Run the module directly::
+
+        $ python -m vector_search
+
+    Or use programmatically::
+
+        from vector_search import search_similar_plots
+
+        results = search_similar_plots("Toys come alive", k=5)
 """
 
-import os
+from __future__ import annotations
 
-from dotenv import load_dotenv
-from langchain_neo4j import Neo4jGraph, Neo4jVector
+from typing import Any
+
+from langchain_core.documents import Document  # noqa: TC002 - needed at runtime
+from langchain_neo4j import Neo4jVector
 from langchain_openai import OpenAIEmbeddings
+from rag_base import (
+    DEFAULT_EMBEDDING_PROPERTY,
+    DEFAULT_TEXT_PROPERTY,
+    AppConfig,
+    create_graph,
+    get_config,
+)
+
+__all__ = [
+    "AppConfig",
+    "create_vector_store",
+    "search_similar_plots",
+]
 
 
-def get_required_env(name: str) -> str:
-    """Get a required environment variable, raising if not set.
+def create_vector_store(config: AppConfig | None = None) -> Neo4jVector:
+    """Create a Neo4jVector store connected to the moviePlots index.
 
     Args:
-        name: The name of the environment variable.
+        config: Optional configuration. Defaults to environment.
 
     Returns:
-        The value of the environment variable.
-
-    Raises:
-        ValueError: If the environment variable is not set.
+        Configured Neo4jVector instance.
     """
-    value = os.getenv(name)
-    if value is None:
-        msg = f"Required environment variable {name} is not set"
-        raise ValueError(msg)
-    return value
+    effective_config = config if config is not None else get_config()
+    graph = create_graph(effective_config)
+    embedding_model = OpenAIEmbeddings(model=effective_config.embedding_model)
 
-
-def get_graph() -> Neo4jGraph:
-    """Create and return a Neo4j graph connection.
-
-    Returns:
-        A configured Neo4jGraph instance connected to the database.
-    """
-    load_dotenv()
-    return Neo4jGraph(
-        url=get_required_env("NEO4J_URI"),
-        username=get_required_env("NEO4J_USERNAME"),
-        password=get_required_env("NEO4J_PASSWORD"),
-        database=get_required_env("NEO4J_DATABASE"),
+    return Neo4jVector.from_existing_index(
+        embedding=embedding_model,
+        graph=graph,
+        index_name=effective_config.vector_index_name,
+        embedding_node_property=DEFAULT_EMBEDDING_PROPERTY,
+        text_node_property=DEFAULT_TEXT_PROPERTY,
     )
+
+
+def search_similar_plots(
+    query: str,
+    k: int = 3,
+    config: AppConfig | None = None,
+    filter_dict: dict[str, Any] | None = None,
+) -> list[Document]:
+    """Search for movies with similar plots.
+
+    Args:
+        query: The plot description to search for.
+        k: Number of results to return.
+        config: Optional configuration. Defaults to environment.
+        filter_dict: Optional metadata filter (e.g., {"revenue": {"$gte": 200000000}}).
+
+    Returns:
+        List of Document objects with matching plots.
+    """
+    vector_store = create_vector_store(config)
+
+    if filter_dict:
+        return vector_store.similarity_search(query, k=k, filter=filter_dict)
+    return vector_store.similarity_search(query, k=k)
 
 
 def main() -> None:
     """Run the vector search demonstration."""
-    # Connect to Neo4j
-    graph = get_graph()
+    config = get_config()
+    vector_store = create_vector_store(config)
 
-    # Initialize OpenAIEmbeddings and create the embedding model
-    embedding_model = OpenAIEmbeddings(model="text-embedding-ada-002")
-
-    # Create Neo4jVector from existing "moviePlots" vector index
-    plot_vector = Neo4jVector.from_existing_index(
-        embedding=embedding_model,
-        graph=graph,
-        index_name="moviePlots",
-        embedding_node_property="plotEmbedding",
-        text_node_property="plot",
-    )
-
-    # Perform similarity search for similar movie plots
+    # Search for movies about toys coming alive with high revenue
     plot = "Toys come alive"
-    result = plot_vector.similarity_search(
-        plot, k=3, filter={"revenue": {"$gte": 200000000}}
+    results = vector_store.similarity_search(
+        plot,
+        k=3,
+        filter={"revenue": {"$gte": 200000000}},
     )
 
-    # Parse the documents
-    for doc in result:
-        print(f"Title: {doc.metadata['title']}")
-        print(f"Plot: {doc.page_content}\n")
+    print("\n" + "=" * 60)
+    print(f"QUERY: '{plot}' (revenue >= $200M)")
+    print("=" * 60)
+    for doc in results:
+        print(f"\nTitle: {doc.metadata['title']}")
+        print(f"Plot: {doc.page_content}")
+    print("\n" + "=" * 60)
 
 
 if __name__ == "__main__":
